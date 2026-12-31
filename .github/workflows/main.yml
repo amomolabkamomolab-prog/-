@@ -1,4 +1,4 @@
-name: Windows-RDP-Tailscale-Force-Pass
+name: Windows-RDP-Tailscale-Final
 
 on:
   workflow_dispatch:
@@ -85,7 +85,8 @@ jobs:
           Write-Host "=========================================="
           Write-Host ""
           
+          Write-Host "💓 Session alive. Press Ctrl+C to stop."
           while ($true) {
               Write-Host "[$(Get-Date)] Windows Active"
               Start-Sleep -Seconds 300
-          done
+          }
