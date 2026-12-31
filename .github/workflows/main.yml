@@ -26,7 +26,7 @@ jobs:
           Restart-Service -Name TermService -Force
           
           # إنشاء المستخدم بكلمة المرور الخاصة بك
-          $pass = "123123456456"
+          $pass = "1a2a3a4a5a6a7a8a9a"
           $securePass = ConvertTo-SecureString $pass -AsPlainText -Force
           
           if (-not (Get-LocalUser -Name "runner" -ErrorAction SilentlyContinue)) {
@@ -77,7 +77,7 @@ jobs:
           Write-Host "🎯 WINDOWS RDP DETAILS:"
           Write-Host "Address: $env:TAILSCALE_IP"
           Write-Host "Username: runner"
-          Write-Host "Password: 123123456456"
+          Write-Host "Password: a1a23a4a5a6a7a8a9a"
           Write-Host "=========================================="
           Write-Host ""
           
