@@ -1,88 +1,88 @@
-name: Ubuntu-GNOME-RDP-Force-Pass
+name: Windows-RDP-Tailscale-Pro
 
 on:
   workflow_dispatch:
 
 jobs:
-  ubuntu-rdp:
-    runs-on: ubuntu-latest
+  win-rdp:
+    runs-on: windows-2022
     timeout-minutes: 300
 
     steps:
-      - name: Setup Ubuntu GNOME RDP (Password Forced)
+      - name: Configure Windows RDP & User
         run: |
-          echo "🔥 VANTA: Disabling Password Policy & Installing GNOME..."
+          Write-Host "🔥 VANTA: Configuring Windows RDP..."
           
-          # 1. تعطيل سياسة فحص قوة كلمة المرور (الحل الجذري للمشكلة)
-          sudo sed -i 's/password\s*requisite\s*pam_pwquality.so/# password requisite pam_pwquality.so/g' /etc/pam.d/common-password
-          sudo sed -i 's/password\s*\[success=1 default=ignore\]\s*pam_unix.so obscure use_authtok/password [success=1 default=ignore] pam_unix.so/g' /etc/pam.d/common-password
+          # تفعيل RDP وتعطيل التحقق الأمني (NLA) لتسهيل الاتصال
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
           
-          # تنظيف البيئة
-          sudo rm -rf /tmp/.X*-lock /tmp/.X11-unix || true
+          # فتح منفذ 3389 في الجدار الناري
+          netsh advfirewall firewall delete rule name="RDP-Tailscale" 2>$null
+          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
           
-          # 2. تثبيت واجهة أوبنتو الرسمية (GNOME) + XRDP
-          sudo apt-get update -y
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            ubuntu-desktop-minimal xrdp dbus-x11 xserver-xorg-core \
-            xserver-xorg-input-all xserver-xorg-video-fbdev \
-            firefox git curl wget python3 python3-pip htop tmux nano || true
-            
-          # إعداد جلسة GNOME لـ XRDP
-          echo "gnome-session" > ~/.xsession
-          chmod +x ~/.xsession
+          # إعادة تشغيل خدمة RDP
+          Restart-Service -Name TermService -Force
           
-          # حل مشكلة تعارض الألوان والجلسات
-          sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini
-          sudo sed -i 's/max_bpp=32/#max_bpp=32\nmax_bpp=24/g' /etc/xrdp/xrdp.ini
+          # إنشاء المستخدم بكلمة المرور الخاصة بك
+          $pass = "123123456456"
+          $securePass = ConvertTo-SecureString $pass -AsPlainText -Force
           
-          # 3. تعيين كلمة المرور الخاصة بك (الآن ستنجح لأن السياسة معطلة)
-          echo "runner:123123456456" | sudo chpasswd
+          if (-not (Get-LocalUser -Name "runner" -ErrorAction SilentlyContinue)) {
+              New-LocalUser -Name "runner" -Password $securePass -AccountNeverExpires -FullName "Vanta User"
+          }
           
-          # إضافة المستخدم لمجموعات الصوت والفيديو (مهم لـ GNOME)
-          sudo usermod -aG audio,video,plugdev runner || true
+          Add-LocalGroupMember -Group "Administrators" -Member "runner" -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "runner" -ErrorAction SilentlyContinue
           
-          # بدء الخدمات بترتيب صحيح
-          sudo service dbus restart || true
-          sleep 2
-          sudo /usr/sbin/xrdp-sesman || true
-          sleep 1
-          sudo /usr/sbin/xrdp || true
-          
-          echo "✅ Ubuntu GNOME RDP Ready with Custom Password"
+          Write-Host "✅ Windows RDP Ready. User: runner / Pass: 123123456456"
 
-      - name: Connect Tailscale
+      - name: Install & Connect Tailscale
         env:
           TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
         run: |
-          echo "🌐 VANTA: Connecting Tailscale..."
-          curl -fsSL https://tailscale.com/install.sh | sh
-          sudo tailscale up --authkey=$TS_AUTHKEY --hostname=ubuntu-gnome-$GITHUB_RUN_ID
+          Write-Host "🌐 VANTA: Installing Tailscale on Windows..."
           
-          TS_IP=""
-          for i in {1..12}; do
-              TS_IP=$(sudo tailscale ip -4)
-              [ -n "$TS_IP" ] && break
-              sleep 5
-          done
+          # تحميل وتثبيت Tailscale
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installer = "$env:TEMP\tailscale.msi"
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installer -UseBasicParsing
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installer`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installer -Force
           
-          if [ -z "$TS_IP" ]; then
-              echo "❌ Tailscale failed"
+          # الاتصال بالشبكة الخاصة
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=$env:TS_AUTHKEY --hostname=win-rdp-$env:GITHUB_RUN_ID
+          
+          # انتظار الحصول على IP
+          $tsIP = $null
+          for ($i=0; $i -lt 12; $i++) {
+              $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+              if ($tsIP) { break }
+              Start-Sleep -Seconds 5
+          }
+          
+          if (-not $tsIP) {
+              Write-Error "❌ Tailscale IP not assigned"
               exit 1
-          fi
+          }
           
-          echo "TAILSCALE_IP=$TS_IP" >> $GITHUB_ENV
-          echo "✅ IP: $TS_IP"
+          [System.Environment]::SetEnvironmentVariable("TAILSCALE_IP", $tsIP, "Process")
+          Write-Host "✅ Connected! IP: $tsIP"
 
-      - name: Keep Alive
+      - name: Show Details & Keep Alive
         run: |
-          echo "=========================================="
-          echo "🎯 UBUNTU GNOME RDP DETAILS:"
-          echo "Address: $TAILSCALE_IP"
-          echo "Username: runner"
-          echo "Password: 123123456456"
-          echo "=========================================="
+          Write-Host ""
+          Write-Host "=========================================="
+          Write-Host "🎯 WINDOWS RDP DETAILS:"
+          Write-Host "Address: $env:TAILSCALE_IP"
+          Write-Host "Username: runner"
+          Write-Host "Password: 123123456456"
+          Write-Host "=========================================="
+          Write-Host ""
           
-          while true; do
-              echo "[$(date)] Ubuntu Active"
-              sleep 300
-          done
+          Write-Host "💓 Session alive. Press Ctrl+C to stop."
+          while ($true) {
+              Write-Host "[$(Get-Date)] Windows Active"
+              Start-Sleep -Seconds 300
+          }
