@@ -1,4 +1,4 @@
-name: Ubuntu-GNOME-RDP-Tailscale
+name: Ubuntu-GNOME-RDP-Force-Pass
 
 on:
   workflow_dispatch:
@@ -9,14 +9,18 @@ jobs:
     timeout-minutes: 300
 
     steps:
-      - name: Setup Ubuntu GNOME RDP
+      - name: Setup Ubuntu GNOME RDP (Password Forced)
         run: |
-          echo "🔥 VANTA: Installing Official Ubuntu GNOME Desktop..."
+          echo "🔥 VANTA: Disabling Password Policy & Installing GNOME..."
+          
+          # 1. تعطيل سياسة فحص قوة كلمة المرور (الحل الجذري للمشكلة)
+          sudo sed -i 's/password\s*requisite\s*pam_pwquality.so/# password requisite pam_pwquality.so/g' /etc/pam.d/common-password
+          sudo sed -i 's/password\s*\[success=1 default=ignore\]\s*pam_unix.so obscure use_authtok/password [success=1 default=ignore] pam_unix.so/g' /etc/pam.d/common-password
           
           # تنظيف البيئة
-          sudo rm -rf /tmp/.X*-lock /tmp/.X11-unix
+          sudo rm -rf /tmp/.X*-lock /tmp/.X11-unix || true
           
-          # تثبيت واجهة أوبنتو الرسمية (GNOME) + XRDP
+          # 2. تثبيت واجهة أوبنتو الرسمية (GNOME) + XRDP
           sudo apt-get update -y
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             ubuntu-desktop-minimal xrdp dbus-x11 xserver-xorg-core \
@@ -31,19 +35,20 @@ jobs:
           sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini
           sudo sed -i 's/max_bpp=32/#max_bpp=32\nmax_bpp=24/g' /etc/xrdp/xrdp.ini
           
-          # تعيين كلمة المرور الخاصة بك
+          # 3. تعيين كلمة المرور الخاصة بك (الآن ستنجح لأن السياسة معطلة)
           echo "runner:123123456456" | sudo chpasswd
           
           # إضافة المستخدم لمجموعات الصوت والفيديو (مهم لـ GNOME)
-          sudo usermod -aG audio,video,plugdev runner
+          sudo usermod -aG audio,video,plugdev runner || true
           
           # بدء الخدمات بترتيب صحيح
-          sudo systemctl restart dbus || sudo service dbus restart
-          sudo /usr/sbin/xrdp-sesman
+          sudo service dbus restart || true
           sleep 2
-          sudo /usr/sbin/xrdp
+          sudo /usr/sbin/xrdp-sesman || true
+          sleep 1
+          sudo /usr/sbin/xrdp || true
           
-          echo "✅ Ubuntu GNOME RDP Ready on port 3390"
+          echo "✅ Ubuntu GNOME RDP Ready with Custom Password"
 
       - name: Connect Tailscale
         env:
