@@ -1,4 +1,4 @@
-name: Cloud RDP Server V2 - Fixed
+name: Cloud RDP Server V3 - Cloudflare Tunnel
 
 on:
   workflow_dispatch:
@@ -16,43 +16,49 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xorg dbus-x11 x11-xserver-utils xrdp
           
-          # إعداد الجلسة
           echo "xfce4-session" > ~/.xsession
           sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini
-          
-          # تعيين كلمة المرور
           echo "runner:vanta123" | sudo chpasswd
           sudo service xrdp start
           
           echo "✅ RDP Ready on port 3390"
 
-      - name: Expose via Ngrok
+      - name: Expose via Cloudflare Tunnel
         run: |
-          echo "🌐 VANTA: Creating secure tunnel..."
-          wget -q https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
-          tar -xvzf ngrok-v3-stable-linux-amd64.tgz
+          echo "🌐 VANTA: Creating permanent Cloudflare tunnel..."
           
-          # تشغيل النفق في الخلفية
-          ./ngrok tcp 3390 --log=stdout > ngrok.log &
+          # تحميل cloudflared
+          wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared-linux-amd64.deb
+          
+          # إنشاء نفق TCP مباشر إلى منفذ RDP
+          # --url tcp://localhost:3390 يفتح نفق TCP دون حاجة لدومين أو توكن
+          cloudflared tunnel --url tcp://localhost:3390 --log-level info > cf_tunnel.log &
+          
           sleep 5
           
-          # استخراج الرابط
-          NGROK_URL=$(grep -oP 'tcp://\K[^\s]+' ngrok.log | head -n1)
+          # استخراج رابط الاتصال
+          CF_URL=$(grep -oP 'https?://[^\s]+' cf_tunnel.log | head -n1)
+          
+          if [ -z "$CF_URL" ]; then
+            echo "❌ Failed to get Cloudflare URL. Retrying..."
+            cloudflared tunnel --url tcp://localhost:3390 > cf_tunnel2.log &
+            sleep 5
+            CF_URL=$(grep -oP 'https?://[^\s]+' cf_tunnel2.log | head -n1)
+          fi
           
           echo "=========================================="
           echo "🎯 RDP CONNECTION DETAILS:"
-          echo "Host: $NGROK_URL"
+          echo "URL: $CF_URL"
           echo "Username: runner"
           echo "Password: vanta123"
           echo "=========================================="
           
-          # طباعة الرابط مباشرة في الـ Logs بدلاً من Artifact المهجور
-          echo "RDP_HOST=$NGROK_URL" >> $GITHUB_ENV
+          echo "RDP_URL=$CF_URL" >> $GITHUB_ENV
 
       - name: Keep Alive
         run: |
-          echo "💓 Session alive. Waiting..."
-          # إبقاء الجلسة نشطة لمدة ساعة كاملة
+          echo "💓 Session alive for 60 minutes..."
           for i in {1..60}; do
             echo "Still running... $i min"
             sleep 60
