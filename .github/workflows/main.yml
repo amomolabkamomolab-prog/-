@@ -1,71 +1,85 @@
-name: Pro Cloud RDP - Direct Token
+name: Linux-RDP-Tailscale-Fast
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '*/15 * * * *'
 
 jobs:
-  pro-rdp:
+  fast-rdp:
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 300
+
     steps:
-      - name: Setup Bulletproof RDP
+      - name: Setup Fast Linux RDP
         run: |
-          echo "🔥 VANTA: Building Bulletproof RDP..."
+          Write-Host "🔥 VANTA: Building Fast Linux RDP..."
           
-          sudo apt-get update -y || true
-          
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xrdp || true
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 || true
-          sudo apt-get install -y --no-install-recommends \
-            firefox git curl wget python3 python3-pip htop tmux nano \
-            dbus-x11 x11-xserver-utils || true
+          # تثبيت XFCE + XRDP + أدوات يومية (خفيف وسريع)
+          sudo apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            xfce4 xfce4-goodies xorg dbus-x11 x11-xserver-utils \
+            xrdp firefox git curl wget python3 python3-pip htop tmux nano \
+            tigervnc-standalone-server || true
             
+          # إعداد الجلسة
           echo "xfce4-session" > ~/.xsession
           sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini
           
+          # تعيين كلمة المرور الخاصة بك
           echo "runner:123123456456" | sudo chpasswd
           
+          # بدء XRDP يدوياً (آمن للـ Containers)
           sudo /usr/sbin/xrdp || true
           sudo /usr/sbin/xrdp-sesman || true
           
           sleep 2
           if pgrep xrdp > /dev/null; then
-            echo "✅ XRDP Running Successfully"
+            Write-Host "✅ XRDP Running on port 3390"
           else
-            echo "⚠️ XRDP failed to start, retrying..."
             sudo /usr/sbin/xrdp -nodaemon &
           fi
 
-      - name: Connect Ngrok Tunnel
+      - name: Install & Connect Tailscale
+        env:
+          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
         run: |
-          echo "🌐 VANTA: Connecting authenticated Ngrok tunnel..."
+          Write-Host "🌐 VANTA: Installing Tailscale..."
           
-          wget -q https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
-          tar -xvzf ngrok-v3-stable-linux-amd64.tgz
+          # تحميل وتثبيت Tailscale
+          curl -fsSL https://tailscale.com/install.sh | sh
           
-          # استخدام المفتاح مباشرة كما طلبت
-          ./ngrok config add-authtoken 3EU4Qj9s5V5HOcYdpL34UiBkURO_3QCc4yiqvofULuYaqib6W
-          ./ngrok tcp 3390 --region eu --log=stdout > ngrok.log &
+          # الاتصال بالشبكة الخاصة
+          sudo tailscale up --authkey=$env:TS_AUTHKEY --hostname=linux-rdp-$env:GITHUB_RUN_ID
           
-          sleep 5
+          # انتظار الحصول على IP
+          $tsIP = $null
+          $retries = 0
+          while (-not $tsIP -and $retries -lt 12) {
+              $tsIP = sudo tailscale ip -4
+              Start-Sleep -Seconds 5
+              $retries++
+          }
           
-          NGROK_URL=$(grep -oP 'tcp://\K[^\s]+' ngrok.log | head -n1)
+          if (-not $tsIP) {
+              Write-Error "❌ Tailscale IP not assigned"
+              exit 1
+          }
           
-          echo "=========================================="
-          echo "🎯 PRO RDP CONNECTION DETAILS:"
-          echo "Host: $NGROK_URL"
-          echo "Username: runner"
-          echo "Password: 123123456456"
-          echo "=========================================="
-          
-          echo "RDP_HOST=$NGROK_URL" >> $GITHUB_ENV
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+          Write-Host "✅ Connected! IP: $tsIP"
 
-      - name: Persistent Session
+      - name: Show Connection Details & Keep Alive
         run: |
-          echo "💓 Maintaining high-speed session..."
-          for i in {1..120}; do
-            echo "Session active: $i minutes"
-            sleep 60
-          done
+          Write-Host ""
+          Write-Host "=========================================="
+          Write-Host "🎯 FAST LINUX RDP DETAILS:"
+          Write-Host "Address: $env:TAILSCALE_IP"
+          Write-Host "Username: runner"
+          Write-Host "Password: 123123456456"
+          Write-Host "=========================================="
+          Write-Host ""
+          
+          Write-Host "💓 Session alive. Use Ctrl+C to stop."
+          while ($true) {
+              Write-Host "[$(Get-Date)] Active - $(Get-Date -Format 'HH:mm:ss')"
+              Start-Sleep -Seconds 300
+          }
