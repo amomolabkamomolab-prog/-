@@ -1,86 +1,83 @@
-name: Linux-RDP-Tailscale-Fast-Bash
+name: Ubuntu-GNOME-RDP-Tailscale
 
 on:
   workflow_dispatch:
 
 jobs:
-  fast-rdp:
+  ubuntu-rdp:
     runs-on: ubuntu-latest
     timeout-minutes: 300
 
     steps:
-      - name: Setup Fast Linux RDP
+      - name: Setup Ubuntu GNOME RDP
         run: |
-          echo "🔥 VANTA: Building Fast Linux RDP..."
+          echo "🔥 VANTA: Installing Official Ubuntu GNOME Desktop..."
           
-          # تحديث وتثبيت XFCE + XRDP + أدوات يومية
+          # تنظيف البيئة
+          sudo rm -rf /tmp/.X*-lock /tmp/.X11-unix
+          
+          # تثبيت واجهة أوبنتو الرسمية (GNOME) + XRDP
           sudo apt-get update -y
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            xfce4 xfce4-goodies xorg dbus-x11 x11-xserver-utils \
-            xrdp firefox git curl wget python3 python3-pip htop tmux nano \
-            tigervnc-standalone-server || true
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            ubuntu-desktop-minimal xrdp dbus-x11 xserver-xorg-core \
+            xserver-xorg-input-all xserver-xorg-video-fbdev \
+            firefox git curl wget python3 python3-pip htop tmux nano || true
             
-          # إعداد الجلسة لـ XFCE
-          echo "xfce4-session" > ~/.xsession
+          # إعداد جلسة GNOME لـ XRDP
+          echo "gnome-session" > ~/.xsession
+          chmod +x ~/.xsession
+          
+          # حل مشكلة تعارض الألوان والجلسات
           sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini
+          sudo sed -i 's/max_bpp=32/#max_bpp=32\nmax_bpp=24/g' /etc/xrdp/xrdp.ini
           
           # تعيين كلمة المرور الخاصة بك
           echo "runner:123123456456" | sudo chpasswd
           
-          # بدء XRDP يدوياً (آمن للـ Containers)
-          sudo /usr/sbin/xrdp || true
-          sudo /usr/sbin/xrdp-sesman || true
+          # إضافة المستخدم لمجموعات الصوت والفيديو (مهم لـ GNOME)
+          sudo usermod -aG audio,video,plugdev runner
           
+          # بدء الخدمات بترتيب صحيح
+          sudo systemctl restart dbus || sudo service dbus restart
+          sudo /usr/sbin/xrdp-sesman
           sleep 2
-          if pgrep xrdp > /dev/null; then
-            echo "✅ XRDP Running on port 3390"
-          else
-            echo "⚠️ Retrying XRDP start..."
-            sudo /usr/sbin/xrdp -nodaemon &
-          fi
+          sudo /usr/sbin/xrdp
+          
+          echo "✅ Ubuntu GNOME RDP Ready on port 3390"
 
-      - name: Install & Connect Tailscale
+      - name: Connect Tailscale
         env:
           TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
         run: |
-          echo "🌐 VANTA: Installing Tailscale..."
-          
-          # تحميل وتثبيت Tailscale
+          echo "🌐 VANTA: Connecting Tailscale..."
           curl -fsSL https://tailscale.com/install.sh | sh
+          sudo tailscale up --authkey=$TS_AUTHKEY --hostname=ubuntu-gnome-$GITHUB_RUN_ID
           
-          # الاتصال بالشبكة الخاصة
-          sudo tailscale up --authkey=$TS_AUTHKEY --hostname=linux-rdp-$GITHUB_RUN_ID
-          
-          # انتظار الحصول على IP
           TS_IP=""
-          RETRIES=0
-          while [ -z "$TS_IP" ] && [ $RETRIES -lt 12 ]; do
+          for i in {1..12}; do
               TS_IP=$(sudo tailscale ip -4)
+              [ -n "$TS_IP" ] && break
               sleep 5
-              RETRIES=$((RETRIES+1))
           done
           
           if [ -z "$TS_IP" ]; then
-              echo "❌ Tailscale IP not assigned after 60s"
+              echo "❌ Tailscale failed"
               exit 1
           fi
           
           echo "TAILSCALE_IP=$TS_IP" >> $GITHUB_ENV
-          echo "✅ Connected! IP: $TS_IP"
+          echo "✅ IP: $TS_IP"
 
-      - name: Show Connection Details & Keep Alive
+      - name: Keep Alive
         run: |
-          echo ""
           echo "=========================================="
-          echo "🎯 FAST LINUX RDP DETAILS:"
+          echo "🎯 UBUNTU GNOME RDP DETAILS:"
           echo "Address: $TAILSCALE_IP"
           echo "Username: runner"
           echo "Password: 123123456456"
           echo "=========================================="
-          echo ""
           
-          echo "💓 Session alive. Use Ctrl+C to stop."
           while true; do
-              echo "[$(date)] Active"
+              echo "[$(date)] Ubuntu Active"
               sleep 300
           done
