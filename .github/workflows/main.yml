@@ -1,65 +1,75 @@
-name: Cloud RDP Server V3 - Cloudflare Tunnel
+name: Pro Cloud RDP - WORM Custom Pass
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/15 * * * *'
 
 jobs:
-  rdp-session:
+  pro-rdp:
     runs-on: ubuntu-latest
     
     steps:
-      - name: Setup RDP Environment
+      - name: Setup High-Performance RDP
         run: |
-          echo "🔥 VANTA: Installing XRDP & XFCE..."
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xorg dbus-x11 x11-xserver-utils xrdp
+          echo "🔥 VANTA: Building Pro RDP Environment..."
           
+          # تحديث وتثبيت XFCE + أدوات أساسية
+          sudo apt-get update && sudo apt-get upgrade -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            xfce4 xfce4-goodies xorg dbus-x11 x11-xserver-utils \
+            xrdp firefox git curl wget python3 python3-pip \
+            htop tmux nano
+            
+          # تحسين الأداء: تعطيل الخدمات غير الضرورية
+          sudo systemctl disable bluetooth cups avahi-daemon || true
+          
+          # إعداد XRDP لاستخدام XFCE
           echo "xfce4-session" > ~/.xsession
           sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini
-          echo "runner:vanta123" | sudo chpasswd
-          sudo service xrdp start
           
-          echo "✅ RDP Ready on port 3390"
+          # تعيين كلمة المرور الخاصة بك
+          echo "runner:123123456456" | sudo chpasswd
+          
+          # بدء الخدمة
+          sudo service xrdp restart
+          
+          echo "✅ Pro RDP Ready on port 3390"
 
-      - name: Expose via Cloudflare Tunnel
+      - name: Connect Ngrok Tunnel
+        env:
+          NGROK_TOKEN: ${{ secrets.NGROK_TOKEN }}
         run: |
-          echo "🌐 VANTA: Creating permanent Cloudflare tunnel..."
+          echo "🌐 VANTA: Connecting authenticated Ngrok tunnel..."
           
-          # تحميل cloudflared
-          wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-          sudo dpkg -i cloudflared-linux-amd64.deb
+          # تحميل وتثبيت ngrok
+          wget -q https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
+          tar -xvzf ngrok-v3-stable-linux-amd64.tgz
           
-          # إنشاء نفق TCP مباشر إلى منفذ RDP
-          # --url tcp://localhost:3390 يفتح نفق TCP دون حاجة لدومين أو توكن
-          cloudflared tunnel --url tcp://localhost:3390 --log-level info > cf_tunnel.log &
+          # تسجيل الدخول بمفتاحك
+          ./ngrok config add-authtoken $NGROK_TOKEN
+          
+          # إنشاء نفق TCP سريع (منطقة أوروبا لأفضل سرعة)
+          ./ngrok tcp 3390 --region eu --log=stdout > ngrok.log &
           
           sleep 5
           
-          # استخراج رابط الاتصال
-          CF_URL=$(grep -oP 'https?://[^\s]+' cf_tunnel.log | head -n1)
-          
-          if [ -z "$CF_URL" ]; then
-            echo "❌ Failed to get Cloudflare URL. Retrying..."
-            cloudflared tunnel --url tcp://localhost:3390 > cf_tunnel2.log &
-            sleep 5
-            CF_URL=$(grep -oP 'https?://[^\s]+' cf_tunnel2.log | head -n1)
-          fi
+          # استخراج الرابط
+          NGROK_URL=$(grep -oP 'tcp://\K[^\s]+' ngrok.log | head -n1)
           
           echo "=========================================="
-          echo "🎯 RDP CONNECTION DETAILS:"
-          echo "URL: $CF_URL"
+          echo "🎯 PRO RDP CONNECTION DETAILS:"
+          echo "Host: $NGROK_URL"
           echo "Username: runner"
-          echo "Password: vanta123"
+          echo "Password: 123123456456"
           echo "=========================================="
           
-          echo "RDP_URL=$CF_URL" >> $GITHUB_ENV
+          echo "RDP_HOST=$NGROK_URL" >> $GITHUB_ENV
 
-      - name: Keep Alive
+      - name: Persistent Session
         run: |
-          echo "💓 Session alive for 60 minutes..."
-          for i in {1..60}; do
-            echo "Still running... $i min"
+          echo "💓 Maintaining high-speed session..."
+          for i in {1..120}; do
+            echo "Session active: $i minutes"
             sleep 60
           done
