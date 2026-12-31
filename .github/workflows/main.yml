@@ -1,0 +1,87 @@
+name: Cloud RDP Server V1
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *' # تشغيل كل 10 دقائق للحفاظ على الجلسة
+
+jobs:
+  rdp-session:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Setup RDP Environment
+        run: |
+          echo "🔥 VANTA: Installing XRDP & Desktop Environment..."
+          
+          # تثبيت XFCE (سطح مكتب خفيف وسريع)
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xfce4 xfce4-goodies xorg dbus-x11 x11-xserver-utils
+          
+          # تثبيت XRDP (بروتوكول سطح المكتب البعيد)
+          sudo apt-get install -y xrdp
+          sudo systemctl enable xrdp
+          
+          # إعداد XFCE كسطح مكتب افتراضي لـ XRDP
+          echo "xfce4-session" > ~/.xsession
+          sudo cp /etc/xrdp/xrdp.ini /etc/xrdp/xrdp.ini.bak
+          sudo sed -i 's/3389/3390/g' /etc/xrdp/xrdp.ini # تغيير المنفذ لتجنب التعارض
+          
+          # تعيين كلمة مرور للمستخدم runner
+          echo "runner:vanta123" | sudo chpasswd
+          
+          # بدء خدمة XRDP
+          sudo service xrdp start
+          
+          echo "✅ RDP Server Started on port 3390"
+          echo "👤 User: runner"
+          echo "🔑 Pass: vanta123"
+
+      - name: Expose RDP via ngrok
+        run: |
+          echo "🌐 VANTA: Tunneling RDP to public internet..."
+          
+          # تحميل وتثبيت ngrok
+          wget https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz
+          tar -xvzf ngrok-v3-stable-linux-amd64.tgz
+          
+          # إنشاء نفق TCP لمنفذ XRDP
+          ./ngrok tcp 3390 --log=stdout > ngrok.log &
+          
+          # انتظار ظهور الرابط العام
+          sleep 5
+          NGROK_URL=$(grep -oP 'tcp://\K[^\s]+' ngrok.log | head -n1)
+          
+          if [ -z "$NGROK_URL" ]; then
+            echo "❌ Failed to get ngrok URL. Check logs."
+            cat ngrok.log
+            exit 1
+          fi
+          
+          echo "=========================================="
+          echo "🎯 RDP CONNECTION DETAILS:"
+          echo "Host: $NGROK_URL"
+          echo "Port: (included in URL above)"
+          echo "Username: runner"
+          echo "Password: vanta123"
+          echo "=========================================="
+          
+          # حفظ التفاصيل في artifact
+          mkdir -p ~/rdp-details
+          echo "Host: $NGROK_URL" > ~/rdp-details/connection.txt
+          echo "Username: runner" >> ~/rdp-details/connection.txt
+          echo "Password: vanta123" >> ~/rdp-details/connection.txt
+
+      - name: Upload RDP Details
+        uses: actions/upload-artifact@v3
+        with:
+          name: rdp-connection-info
+          path: ~/rdp-details/connection.txt
+          
+      - name: Keep Alive
+        run: |
+          echo "💓 Keeping RDP session alive..."
+          while true; do
+            curl -s https://github.com > /dev/null
+            sleep 300
+          done
