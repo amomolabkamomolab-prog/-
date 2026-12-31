@@ -1,4 +1,4 @@
-name: Windows-RDP-Tailscale-Pro
+name: Windows-RDP-Tailscale-Force-Pass
 
 on:
   workflow_dispatch:
@@ -9,28 +9,35 @@ jobs:
     timeout-minutes: 300
 
     steps:
-      - name: Configure Windows RDP & User
+      - name: Configure Windows RDP & Force User Creation
         run: |
-          Write-Host "🔥 VANTA: Configuring Windows RDP..."
+          Write-Host "🔥 VANTA: Disabling Password Policy & Configuring RDP..."
           
-          # تفعيل RDP وتعطيل التحقق الأمني (NLA) لتسهيل الاتصال
+          # 1. تعطيل سياسة تعقيد كلمات المرور (الحل الجذري)
+          secedit /export /cfg C:\secpol.cfg
+          (Get-Content C:\secpol.cfg).replace("PasswordComplexity = 1", "PasswordComplexity = 0") | Out-File C:\secpol.cfg
+          secedit /configure /db C:\Windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
+          Remove-Item -Force C:\secpol.cfg -Confirm:$false
+          
+          # 2. تفعيل RDP وتعطيل NLA
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
           
-          # فتح منفذ 3389 في الجدار الناري
+          # فتح المنفذ في الجدار الناري
           netsh advfirewall firewall delete rule name="RDP-Tailscale" 2>$null
           netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
           
-          # إعادة تشغيل خدمة RDP
           Restart-Service -Name TermService -Force
           
-          # إنشاء المستخدم بكلمة المرور الخاصة بك
-          $pass = "1a2a3a4a5a6a7a8a9a"
+          # 3. إنشاء المستخدم بكلمة المرور الخاصة بك (الآن ستنجح)
+          $pass = "123123456456"
           $securePass = ConvertTo-SecureString $pass -AsPlainText -Force
           
           if (-not (Get-LocalUser -Name "runner" -ErrorAction SilentlyContinue)) {
               New-LocalUser -Name "runner" -Password $securePass -AccountNeverExpires -FullName "Vanta User"
+          } else {
+              Set-LocalUser -Name "runner" -Password $securePass
           }
           
           Add-LocalGroupMember -Group "Administrators" -Member "runner" -ErrorAction SilentlyContinue
@@ -44,17 +51,14 @@ jobs:
         run: |
           Write-Host "🌐 VANTA: Installing Tailscale on Windows..."
           
-          # تحميل وتثبيت Tailscale
           $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
           $installer = "$env:TEMP\tailscale.msi"
           Invoke-WebRequest -Uri $tsUrl -OutFile $installer -UseBasicParsing
           Start-Process msiexec.exe -ArgumentList "/i", "`"$installer`"", "/quiet", "/norestart" -Wait
           Remove-Item $installer -Force
           
-          # الاتصال بالشبكة الخاصة
           & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=$env:TS_AUTHKEY --hostname=win-rdp-$env:GITHUB_RUN_ID
           
-          # انتظار الحصول على IP
           $tsIP = $null
           for ($i=0; $i -lt 12; $i++) {
               $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
@@ -77,12 +81,11 @@ jobs:
           Write-Host "🎯 WINDOWS RDP DETAILS:"
           Write-Host "Address: $env:TAILSCALE_IP"
           Write-Host "Username: runner"
-          Write-Host "Password: a1a23a4a5a6a7a8a9a"
+          Write-Host "Password: 123123456456"
           Write-Host "=========================================="
           Write-Host ""
           
-          Write-Host "💓 Session alive. Press Ctrl+C to stop."
           while ($true) {
               Write-Host "[$(Get-Date)] Windows Active"
               Start-Sleep -Seconds 300
-          }
+          done
